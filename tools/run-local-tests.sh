@@ -27,3 +27,6 @@ python3 "$ROOT/tools/mock-backend.py" 8001 >/dev/null 2>&1 &
 python3 -m http.server 8000 --bind 127.0.0.1 --directory "$TMP/site" >/dev/null 2>&1 &
 sleep 1
 node "$ROOT/tools/test-site.mjs"
+
+echo "== Print assets (QR decode) and vCard"
+node "$ROOT/tools/verify-print.mjs" 2>/dev/null && python3 "$ROOT/tools/verify-print.py"

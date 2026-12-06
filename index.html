@@ -84,7 +84,8 @@
         <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off">
       </div>
       <input type="hidden" name="t" value="nojs">
-      <input type="hidden" name="src" value="direct">
+      <!-- src: JS fills it from ?src= ; without JS the page URL is unknowable, so it stays "nojs" (not misfiled as "direct") -->
+      <input type="hidden" name="src" value="nojs">
       <input type="hidden" name="mode" value="html">
 
       <div class="alert" id="form-alert" role="alert" hidden>

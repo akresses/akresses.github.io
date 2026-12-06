@@ -19,6 +19,11 @@
   var TIMEOUT_MS = 20000;   // Apps Script cold start + mail send can take several seconds
   var EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
 
+  // Refuse to run inside another site's frame (Pages can't send X-Frame-Options; QA-016).
+  if (window.top !== window.self) {
+    try { window.top.location.replace(window.location.href); } catch (e) { /* cross-origin: ignore */ }
+  }
+
   var $ = function (id) { return document.getElementById(id); };
   var form = $('note-form');
   if (!form) return;
@@ -138,7 +143,11 @@
       alertMail.setAttribute('href', mailBase + '&body=' + encodeURIComponent(lines.join('\n')));
     }
     alertBox.hidden = false;
+    // Also announce via the polite live region: iOS VoiceOver may skip a role=alert that existed before it was shown (QA-008).
     statusEl.textContent = '';
+    setTimeout(function () {
+      statusEl.textContent = $('form-alert-title').textContent + ' Everything you typed is still here.';
+    }, 50);
   }
 
   function showSuccess(email) {

@@ -7,13 +7,17 @@
  *
  *   doPost(e)      form submission (fetch -> JSON, or plain HTML form post -> thank-you page)
  *   doGet(e)       visit ping (?v=1&src=qr) -> one row in "Visits"
- *   processQueue() hourly trigger: sends emails that were "Queued" (daily quota used up)
- *   setup()        run once by the owner: creates tabs + installs the hourly trigger
+ *   processQueue() hourly trigger: sends visitor emails marked "Queued"
+ *   sendDigest()   nightly trigger (~9 pm ET): one summary email to Andrew (see OWNER_ALERT_MODE)
+ *   setup()        run once by the owner: creates tabs + installs both triggers
+ *
+ * KILL SWITCH: Project Settings (gear) > Script properties > add ACCEPTING = false.
+ * The form keeps logging rows, but no emails are sent to anyone. Delete the property (or set it to true) to resume.
  */
 
 /* =====================  CONFIG (edit here)  ===================== */
 var CONFIG = {
-  SPREADSHEET_ID: '1yTb8aKt1nzIf7hcC2z53Jz31LVTUmDX6Ahppy_wJtlw', // fallback if the script isn't bound
+  SPREADSHEET_ID: '',            // leave empty: setup() records the bound sheet's ID itself
   SITE_URL: 'https://akresses.github.io',
   LINKEDIN_URL: 'https://www.linkedin.com/search/results/people/?keywords=Andrew%20Kresses',
   BOOKING_URL: 'https://outlook.office.com/bookwithme/user/7312e689ff4c4771949e16d881aa87fe@nexightgroup.com?anonymous',
@@ -24,33 +28,48 @@ var CONFIG = {
   OWNER_ORG: 'Nexight Group',
   OWNER_EMAIL: 'akresses@nexightgroup.com', // reply-to for every visitor email
   OWNER_PHONE: '(706) 455-2316',
+  TIMEZONE: 'America/New_York',
 
-  // Fallback owner alert (off by default). Google Sheets may not send change notifications for edits
-  // made by the script, because it runs as you. If no notification arrives in the test,
-  // set this to 'akresses@nexightgroup.com'. Each alert uses 1 of the ~100 daily emails, so alerts
-  // are only sent while at least OWNER_ALERT_MIN_QUOTA remain (visitor emails always come first).
-  OWNER_ALERT_TO: '',
-  OWNER_ALERT_MIN_QUOTA: 25,
+  // ---- Owner alerts (F5). Sheets change notifications don't fire for the script's own edits. ----
+  //  'per-contact': a short email per new contact while spare quota remains (above OWNER_ALERT_MIN_QUOTA);
+  //                 contacts whose alert was skipped go into the nightly digest.
+  //  'digest':      no per-contact alerts; one nightly email listing every new contact.
+  //  'off':         no owner emails at all.
+  OWNER_ALERT_MODE: 'per-contact',
+  OWNER_ALERT_TO: 'akresses@nexightgroup.com',
+  OWNER_ALERT_MIN_QUOTA: 25,    // per-contact alerts stop when fewer than this many sends remain today
+  DIGEST_HOUR: 21,              // nightly digest, hour in TIMEZONE (Apps Script runs it within that hour)
 
-  CONTACTS_TAB: 'Contacts',
-  VISITS_TAB: 'Visits',
+  // ---- Sending limits (Gmail allows ~100 recipients/day) ----
+  DAILY_VISITOR_EMAIL_CAP: 70,  // visitor emails per day; the rest stay "Queued" for tomorrow (keeps room for alerts)
+  NOJS_DAILY_CAP: 10,           // plain-HTML posts can't prove time-on-page: at most this many get emails per day
+  AUTO_SEND_UNTIL: '2027-01-31',// last day (in TIMEZONE) of automatic emails; after it rows are logged only. '' = no end
 
+  // ---- Abuse limits ----
   MIN_MS: 3000,                 // submissions faster than this (time on page) are treated as bots
-  EMAIL_COOLDOWN_SEC: 600,      // same email address at most once per 10 minutes
-  HOURLY_SUBMIT_CAP: 60,        // all submissions per clock hour; beyond this the visitor is asked to retry
-  HOURLY_VISIT_CAP: 1000,       // visit rows per clock hour (stops a ping flood filling the sheet)
+  EMAIL_COOLDOWN_SEC: 600,      // same email address at most once per 10 minutes (a resubmit updates the row)
+  HOURLY_SUBMIT_CAP: 30,        // all submissions per clock hour; beyond this the visitor is asked to retry
+  HOURLY_VISIT_CAP: 300,        // visit rows per clock hour
+  HOURLY_REJECT_LOG_CAP: 50,    // bot rejections logged to the "Rejected" tab per hour
   QUEUE_BATCH: 50,              // max queued emails per processQueue run
   MAX: { name: 100, email: 254, met: 200, next: 1000 },
 
-  // Allowed ?src= values. Anything else is logged as "other".
-  SOURCES: ['direct', 'qr', 'card', 'badge', 'email', 'linkedin', 'sig', 'share', 'test']
+  // Allowed ?src= values. Anything else is logged as "other". "nojs" = posted without JavaScript.
+  SOURCES: ['direct', 'qr', 'card', 'badge', 'email', 'linkedin', 'sig', 'share', 'test', 'nojs']
 };
 /* ================================================================ */
 
-var CONTACT_HEADERS = ['Timestamp', 'Name', 'Email', 'How we met', 'What next', 'Source', 'Email status'];
+var CONTACT_HEADERS = ['Timestamp', 'Name', 'Email', 'How we met', 'What next', 'Source', 'Email status', 'Owner alert', 'ID'];
 var VISIT_HEADERS = ['Timestamp', 'Source'];
-var COL = { TS: 1, NAME: 2, EMAIL: 3, MET: 4, NEXT: 5, SRC: 6, STATUS: 7 };
-var STATUS = { PENDING: 'Pending', SENT: 'Sent', QUEUED: 'Queued', SENT_Q: 'Sent (from queue)', FAILED: 'Failed' };
+var REJECT_HEADERS = ['Timestamp', 'Reason', 'Name', 'Email'];
+var COL = { TS: 1, NAME: 2, EMAIL: 3, MET: 4, NEXT: 5, SRC: 6, STATUS: 7, ALERT: 8, ID: 9 };
+var STATUS = {
+  PENDING: 'Pending', SENDING: 'Sending', SENT: 'Sent', QUEUED: 'Queued', SENT_Q: 'Sent (from queue)',
+  FAILED: 'Failed', CHECK: 'Check: send not confirmed',
+  HELD_PAUSED: 'Held: paused (no email)', HELD_ENDED: 'Held: after end date (no email)', HELD_NOJS: 'Held: no-JS daily limit (no email)'
+};
+var ALERT = { SENT: 'Alert sent', DIGEST: 'Digest pending', IN_DIGEST: 'In digest ' };
+var CONTACTS_TAB = 'Contacts', VISITS_TAB = 'Visits', REJECTED_TAB = 'Rejected';
 
 var EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
 
@@ -87,61 +106,119 @@ function doGet(e) {
 /* =====================  Submission  ===================== */
 
 function handleSubmission_(p) {
-  // 1. Bots get a fake success and nothing is stored or sent.
-  if (looksLikeBot_(p)) return { ok: true, bot: true };
+  // 1. Bots get a fake success; nothing is emailed. Kept (capped) in "Rejected" in case of a false positive.
+  var botReason = botReason_(p);
+  if (botReason) { logRejected_(p, botReason); return { ok: true, bot: true }; }
 
   // 2. Validate + sanitise.
   var c = cleanSubmission_(p);
   if (c.errors) return { ok: false, code: 'invalid', fields: c.errors };
+  var noJs = String(p.t) === 'nojs';
+  if (noJs && c.src === 'direct') c.src = 'nojs';
 
   var cache = CacheService.getScriptCache();
   var emailKey = 'em_' + hash_(c.email.toLowerCase());
   var hourKey = 'hr_' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMddHH');
-  var sheet, row;
+  var sheet, id, status;
 
-  // 3. Throttle + append under a script lock, so concurrent posts can't race the counters.
+  // 3. Throttle + append under a script lock.
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, code: 'busy' };
   try {
-    if (cache.get(emailKey)) return { ok: true, duplicate: true }; // same person again within 10 min
+    var prevId = cache.get(emailKey);
+    if (prevId) {                                   // same person again within 10 min: no new email,
+      updateResubmission_(prevId, c);               // but keep their latest wording (QA-010)
+      return { ok: true, duplicate: true };
+    }
     var count = Number(cache.get(hourKey) || 0);
     if (count >= CONFIG.HOURLY_SUBMIT_CAP) return { ok: false, code: 'busy' };
-    cache.put(hourKey, String(count + 1), 3600);
-    cache.put(emailKey, '1', CONFIG.EMAIL_COOLDOWN_SEC);
 
-    sheet = getTab_(CONFIG.CONTACTS_TAB, CONTACT_HEADERS);
-    sheet.appendRow([new Date(), cell_(c.name), cell_(c.email), cell_(c.met), cell_(c.next), cell_(c.src), STATUS.PENDING]);
-    row = sheet.getLastRow();
+    status = holdReason_(noJs) ||
+      (dailyCount_('visitor') >= CONFIG.DAILY_VISITOR_EMAIL_CAP ? STATUS.QUEUED : STATUS.SENDING);
+    id = newId_();
+    sheet = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
+    sheet.appendRow([new Date(), cell_(c.name), cell_(c.email), cell_(c.met), cell_(c.next), cell_(c.src), status, '', id]);
     SpreadsheetApp.flush();
+    // Only after the row is safely stored, so a retry after a Sheets error is processed normally (QA-006).
+    cache.put(hourKey, String(count + 1), 3600);
+    cache.put(emailKey, id, CONFIG.EMAIL_COOLDOWN_SEC);
   } finally {
     lock.releaseLock();
   }
 
-  // 4. Email (outside the lock, so a slow send never blocks other visitors).
-  var status = sendVisitorEmail_(c) ? STATUS.SENT : STATUS.QUEUED;
-  sheet.getRange(row, COL.STATUS).setValue(status);
-  sendOwnerAlert_(c, status);
+  // 4. Email (outside the lock). "Sending" is written first, so a crash after a successful send is
+  //    flagged for review instead of being re-sent (QA-018). Status is written by row ID (QA-017).
+  if (status === STATUS.SENDING) {
+    var sent = sendVisitorEmail_(c);
+    if (sent) { bumpDaily_('visitor'); if (noJs) bumpDaily_('nojs'); }
+    status = sent ? STATUS.SENT : STATUS.QUEUED;
+    setById_(sheet, id, COL.STATUS, status);
+  }
+  ownerAlert_(sheet, id, c, status);
   return { ok: true, status: status };
 }
 
-function looksLikeBot_(p) {
-  if (String(p.website || '').trim() !== '') return true;   // honeypot filled
+/** Returns a "Held" status when emails must not go out now, else ''. */
+function holdReason_(noJs) {
+  if (!accepting_()) return STATUS.HELD_PAUSED;
+  if (pastEndDate_()) return STATUS.HELD_ENDED;
+  if (noJs && dailyCount_('nojs') >= CONFIG.NOJS_DAILY_CAP) return STATUS.HELD_NOJS;
+  return '';
+}
+
+/** Kill switch: script property ACCEPTING=false makes the form log-only. */
+function accepting_() {
+  var v = PropertiesService.getScriptProperties().getProperty('ACCEPTING');
+  return !(v != null && /^\s*(false|no|off|0)\s*$/i.test(String(v)));
+}
+
+function pastEndDate_() {
+  var end = String(CONFIG.AUTO_SEND_UNTIL || '').trim();
+  if (!end) return false;
+  return Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd') > end;
+}
+
+function botReason_(p) {
+  if (String(p.website || '').trim() !== '') return 'honeypot';
   var t = String(p.t == null ? '' : p.t);
-  if (t === 'nojs') return false;                           // plain HTML post: no timer available
-  var ms = Number(t);
-  return !isFinite(ms) || ms < CONFIG.MIN_MS;               // missing or too fast
+  if (t === 'nojs') return '';                     // plain HTML post: no timer; limited by NOJS_DAILY_CAP instead
+  var ms = t.trim() === '' ? NaN : Number(t);
+  if (!isFinite(ms)) return 'no timer';
+  return ms < CONFIG.MIN_MS ? 'too fast' : '';
+}
+
+function logRejected_(p, reason) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var key = 'rej_' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMddHH');
+    var n = Number(cache.get(key) || 0);
+    if (n >= CONFIG.HOURLY_REJECT_LOG_CAP) return;
+    cache.put(key, String(n + 1), 3600);
+    getTab_(REJECTED_TAB, REJECT_HEADERS).appendRow([new Date(), reason,
+      cell_(cleanText_(p.name, CONFIG.MAX.name, true)), cell_(cleanText_(p.email, CONFIG.MAX.email, true))]);
+  } catch (err) { console.warn('rejected log failed: ' + err); }
+}
+
+/** A resubmission within the cooldown overwrites the row's free text with the newer wording. */
+function updateResubmission_(id, c) {
+  try {
+    var sheet = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
+    var row = findRowById_(sheet, id);
+    if (row < 2) return;
+    if (c.met) sheet.getRange(row, COL.MET).setValue(cell_(c.met));
+    if (c.next) sheet.getRange(row, COL.NEXT).setValue(cell_(c.next));
+  } catch (err) { console.warn('resubmission update failed: ' + err); }
 }
 
 function cleanSubmission_(p) {
   var errors = {};
   var name = cleanText_(p.name, CONFIG.MAX.name, true);
-  var emailRaw = String(p.email == null ? '' : p.email).trim();
+  var email = String(p.email == null ? '' : p.email).trim();
   var met = cleanText_(firstOf_(p.how_we_met, p.met), CONFIG.MAX.met, true);
   var next = cleanText_(firstOf_(p.next_topic, p.next), CONFIG.MAX.next, false);
   var src = cleanSource_(p.src);
 
   if (!name) errors.name = 'Enter your name.';
-  var email = emailRaw;
   if (!email) errors.email = 'Enter your email address.';
   else if (!isValidEmail_(email)) errors.email = 'Enter an email like name@company.com.';
 
@@ -160,16 +237,24 @@ function isValidEmail_(email) {
   return local.length <= 64 && local.charAt(0) !== '.' && local.slice(-1) !== '.' && local.indexOf('..') === -1;
 }
 
-var URL_RE = /\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>"']+|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|ru|cn|xyz|info|biz|top|me|ly|gl|app|dev|site|online|link|click|shop|store|us|uk|de|ai|tk|ml|ga|cf|gq|ws|cc|su|pw|live|life|vip|win|bid|loan|work|club)\b(?:\/[^\s<>"']*)?/gi;
-var EMAIL_IN_TEXT_RE = /[^\s@<>()"]+@[^\s@<>()"]+\.[a-z]{2,}/gi;
+// Generic link detection (QA-005): any scheme://, www., IPv4 address, or dotted name whose last label is
+// 2+ letters (any TLD). Runs after NFKC normalisation, so full-width and ideographic dots are caught too.
+var SCHEME_RE = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s<>"']*/gi;
+var WWW_RE = /\bwww\.[^\s<>"']+/gi;
+var IP_RE = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?:\/[^\s<>"']*)?/g;
+var DOMAIN_RE = /(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,63}(?![\p{L}\p{N}])(?::\d{1,5})?(?:\/[^\s<>"']*)?/giu;
+var EMAIL_IN_TEXT_RE = /[^\s@<>()"]+@[^\s@<>()"]+\.[^\s@<>()"]{2,}/gi;
 
 /** Trim, strip HTML, neutralise links/emails, remove control + bidi chars, cap length. */
 function cleanText_(v, max, singleLine) {
   var s = String(v == null ? '' : v);
+  if (s.normalize) s = s.normalize('NFKC');
+  s = s.replace(/[。．｡]/g, '.');
   s = s.replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '');
-  s = s.replace(EMAIL_IN_TEXT_RE, '[email removed]');
-  s = s.replace(URL_RE, '[link removed]');
   s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩﻿]/g, '');
+  s = s.replace(EMAIL_IN_TEXT_RE, '[email removed]');
+  s = s.replace(SCHEME_RE, '[link removed]').replace(WWW_RE, '[link removed]')
+    .replace(IP_RE, '[link removed]').replace(DOMAIN_RE, '[link removed]');
   if (singleLine) {
     s = s.replace(/\s+/g, ' ');
   } else {
@@ -186,16 +271,32 @@ function cleanSource_(v) {
   return CONFIG.SOURCES.indexOf(s) !== -1 ? s : 'other';
 }
 
-/** Stop spreadsheet formula injection: text starting with = + - @ is stored as plain text. */
+/** Stop formula injection: text starting with = + - @ (or a quote) is stored as plain text. */
 function cell_(s) {
   s = String(s == null ? '' : s);
-  return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return /^[=+\-@'\t\r]/.test(s) ? "'" + s : s;
 }
-function uncell_(s) { return String(s == null ? '' : s).replace(/^'/, ''); }
+/** Undo cell_() when reading back: strip our protective quote only where cell_() would have added one. */
+function uncell_(s) {
+  s = String(s == null ? '' : s);
+  return /^'[=+\-@'\t\r]/.test(s) ? s.slice(1) : s;
+}
 
 function hash_(s) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
   return Utilities.base64EncodeWebSafe(bytes).slice(0, 43);
+}
+
+function newId_() {
+  return 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
+}
+
+/** Per-day counters (in TIMEZONE) in Script Properties; CacheService can't hold a value for 24 h. */
+function dayKey_(kind) { return 'n_' + kind + '_' + Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyyMMdd'); }
+function dailyCount_(kind) { return Number(PropertiesService.getScriptProperties().getProperty(dayKey_(kind)) || 0); }
+function bumpDaily_(kind) {
+  try { PropertiesService.getScriptProperties().setProperty(dayKey_(kind), String(dailyCount_(kind) + 1)); }
+  catch (err) { console.warn('counter: ' + err); }
 }
 
 /* =====================  Email  ===================== */
@@ -220,19 +321,31 @@ function sendVisitorEmail_(c) {
   }
 }
 
-/** Optional short alert to Andrew (see CONFIG.OWNER_ALERT_TO). Never blocks or fails the submission. */
-function sendOwnerAlert_(c, status) {
+/** Owner alert per OWNER_ALERT_MODE. Never blocks or fails the submission. */
+function ownerAlert_(sheet, id, c, status) {
   try {
-    if (!CONFIG.OWNER_ALERT_TO) return;
-    if (MailApp.getRemainingDailyQuota() < CONFIG.OWNER_ALERT_MIN_QUOTA) return;
-    MailApp.sendEmail({
-      to: CONFIG.OWNER_ALERT_TO,
-      subject: 'New contact: ' + c.name,
-      body: [c.name + ' <' + c.email + '>', 'How we met: ' + (c.met || '-'), 'What next: ' + (c.next || '-'),
-        'Source: ' + c.src, 'Visitor email: ' + status, '', 'Sheet: ' + getSpreadsheet_().getUrl()].join('\n'),
-      name: 'Contact page'
-    });
-  } catch (err) { console.warn('owner alert failed: ' + err); }
+    var mode = CONFIG.OWNER_ALERT_MODE;
+    if (mode === 'off' || !CONFIG.OWNER_ALERT_TO) return;
+    var mark = ALERT.DIGEST;
+    if (mode === 'per-contact' && accepting_() && MailApp.getRemainingDailyQuota() > CONFIG.OWNER_ALERT_MIN_QUOTA) {
+      MailApp.sendEmail({
+        to: CONFIG.OWNER_ALERT_TO,
+        subject: 'New contact: ' + c.name,
+        body: contactLines_(c, status).join('\n') + '\n\nSheet: ' + getSpreadsheet_().getUrl(),
+        name: 'Contact page'
+      });
+      mark = ALERT.SENT;
+    }
+    setById_(sheet, id, COL.ALERT, mark);
+  } catch (err) {
+    console.warn('owner alert failed: ' + err);
+    try { setById_(sheet, id, COL.ALERT, ALERT.DIGEST); } catch (e2) { /* ignore */ }
+  }
+}
+
+function contactLines_(c, status) {
+  return [c.name + ' <' + c.email + '>', 'How we met: ' + (c.met || '-'), 'What next: ' + (c.next || '-'),
+    'Source: ' + (c.src || '-') + ' | Visitor email: ' + status];
 }
 
 function eventName_() {
@@ -398,7 +511,7 @@ function recordVisit_(src) {
   var n = Number(cache.get(key) || 0);
   if (n >= CONFIG.HOURLY_VISIT_CAP) return;   // flood guard (counter is approximate by design)
   cache.put(key, String(n + 1), 3600);
-  getTab_(CONFIG.VISITS_TAB, VISIT_HEADERS).appendRow([new Date(), cleanSource_(src)]); // appendRow is atomic
+  getTab_(VISITS_TAB, VISIT_HEADERS).appendRow([new Date(), cleanSource_(src)]); // appendRow is atomic
 }
 
 /* =====================  Queue (hourly trigger)  ===================== */
@@ -408,30 +521,39 @@ function processQueue() {
   if (cache.get('queue_running')) return;
   cache.put('queue_running', '1', 600);
   try {
-    var sheet = getTab_(CONFIG.CONTACTS_TAB, CONTACT_HEADERS);
+    var sheet = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
     var last = sheet.getLastRow();
     if (last < 2) return;
     var rows = sheet.getRange(2, 1, last - 1, CONTACT_HEADERS.length).getValues();
-    var now = Date.now(), sent = 0;
+    var now = Date.now(), sent = 0, STALE = 15 * 60 * 1000;
+    var canSend = accepting_() && !pastEndDate_();
     for (var i = 0; i < rows.length && sent < CONFIG.QUEUE_BATCH; i++) {
-      var r = rows[i], status = String(r[COL.STATUS - 1]);
-      var ts = r[COL.TS - 1] instanceof Date ? r[COL.TS - 1].getTime() : 0;
-      // "Pending" older than 15 min means the original request died between logging and sending.
-      var due = status === STATUS.QUEUED || (status === STATUS.PENDING && ts && now - ts > 15 * 60 * 1000);
-      if (!due) continue;
-      if (MailApp.getRemainingDailyQuota() < 1) break;
+      var r = rows[i], status = String(r[COL.STATUS - 1]), id = String(r[COL.ID - 1] || '');
+      var tsv = r[COL.TS - 1], ts = (tsv && typeof tsv.getTime === 'function') ? tsv.getTime() : 0;
+      var stale = ts && now - ts > STALE;
       var rowNum = i + 2;
+      if (status === STATUS.SENDING && stale) {        // sent-or-not unknown: never risk a double email
+        writeStatus_(sheet, id, rowNum, STATUS.CHECK);
+        continue;
+      }
+      // "Pending" (older format) older than 15 min means the request died before sending.
+      var due = status === STATUS.QUEUED || (status === STATUS.PENDING && stale);
+      if (!due || !canSend) continue;
+      if (dailyCount_('visitor') >= CONFIG.DAILY_VISITOR_EMAIL_CAP) break;
+      if (MailApp.getRemainingDailyQuota() < 1) break;
       var c = { name: uncell_(r[COL.NAME - 1]), email: uncell_(r[COL.EMAIL - 1]), met: uncell_(r[COL.MET - 1]), next: uncell_(r[COL.NEXT - 1]) };
-      if (!isValidEmail_(c.email)) { sheet.getRange(rowNum, COL.STATUS).setValue(STATUS.FAILED + ': invalid address'); continue; }
+      if (!isValidEmail_(c.email)) { writeStatus_(sheet, id, rowNum, STATUS.FAILED + ': invalid address'); continue; }
       try {
+        writeStatus_(sheet, id, rowNum, STATUS.SENDING);
         var m = buildEmail_(c);
         MailApp.sendEmail({ to: c.email, subject: m.subject, body: m.text, htmlBody: m.html, name: CONFIG.OWNER_NAME, replyTo: CONFIG.OWNER_EMAIL });
-        sheet.getRange(rowNum, COL.STATUS).setValue(STATUS.SENT_Q);
+        bumpDaily_('visitor');
+        writeStatus_(sheet, id, rowNum, STATUS.SENT_Q);
         sent++;
       } catch (err) {
         var msg = String(err && err.message || err);
-        if (/too many times|quota|limit/i.test(msg)) break;            // try again next hour
-        sheet.getRange(rowNum, COL.STATUS).setValue(STATUS.FAILED + ': ' + msg.slice(0, 80));
+        if (/too many times|quota|limit/i.test(msg)) { writeStatus_(sheet, id, rowNum, STATUS.QUEUED); break; }
+        writeStatus_(sheet, id, rowNum, STATUS.FAILED + ': ' + msg.slice(0, 80));
       }
     }
   } finally {
@@ -439,13 +561,59 @@ function processQueue() {
   }
 }
 
+/* =====================  Nightly digest (daily trigger, ~DIGEST_HOUR)  ===================== */
+
+/** One email to Andrew listing every contact still marked "Digest pending". Sends nothing if there are none. */
+function sendDigest() {
+  if (CONFIG.OWNER_ALERT_MODE === 'off' || !CONFIG.OWNER_ALERT_TO) return 'off';
+  var sheet = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
+  var last = sheet.getLastRow();
+  if (last < 2) return 'none';
+  var rows = sheet.getRange(2, 1, last - 1, CONTACT_HEADERS.length).getValues();
+  var picked = [];
+  rows.forEach(function (r, i) { if (String(r[COL.ALERT - 1]) === ALERT.DIGEST) picked.push({ r: r, rowNum: i + 2 }); });
+  if (!picked.length) return 'none';
+  if (MailApp.getRemainingDailyQuota() < 1) return 'no quota';   // try again tomorrow; rows stay pending
+
+  var today = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  var blocks = picked.map(function (x, n) {
+    var r = x.r;
+    var c = { name: uncell_(r[COL.NAME - 1]), email: uncell_(r[COL.EMAIL - 1]), met: uncell_(r[COL.MET - 1]),
+      next: uncell_(r[COL.NEXT - 1]), src: uncell_(r[COL.SRC - 1]) };
+    return (n + 1) + '. ' + contactLines_(c, String(r[COL.STATUS - 1])).join('\n   ');
+  });
+  var held = picked.filter(function (x) { return /^Held/.test(String(x.r[COL.STATUS - 1])); }).length;
+  MailApp.sendEmail({
+    to: CONFIG.OWNER_ALERT_TO,
+    subject: picked.length + ' new contact' + (picked.length === 1 ? '' : 's') + ' (' + today + ')',
+    body: blocks.join('\n\n') +
+      (held ? '\n\n' + held + ' of these got no visitor email (status "Held"). To send one, change its Email status to Queued.' : '') +
+      '\n\nSheet: ' + getSpreadsheet_().getUrl(),
+    name: 'Contact page'
+  });
+  picked.forEach(function (x) {
+    writeCell_(sheet, String(x.r[COL.ID - 1] || ''), x.rowNum, COL.ALERT, ALERT.IN_DIGEST + today);
+  });
+  pruneCounters_();
+  return 'sent ' + picked.length;
+}
+
+function pruneCounters_() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var keep = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyyMMdd');
+    var all = props.getProperties ? props.getProperties() : {};
+    Object.keys(all).forEach(function (k) { if (/^n_/.test(k) && k.slice(-8) !== keep) props.deleteProperty(k); });
+  } catch (err) { /* ignore */ }
+}
+
 /* =====================  Setup (run once)  ===================== */
 
 function setup() {
   var ss = getSpreadsheet_();
   PropertiesService.getScriptProperties().setProperty('SPREADSHEET_ID', ss.getId());
-  var contacts = getTab_(CONFIG.CONTACTS_TAB, CONTACT_HEADERS);
-  var visits = getTab_(CONFIG.VISITS_TAB, VISIT_HEADERS);
+  var contacts = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
+  var visits = getTab_(VISITS_TAB, VISIT_HEADERS);
   // Text columns stay text (belt and braces against formula injection).
   contacts.getRange('B:F').setNumberFormat('@');
   contacts.setFrozenRows(1);
@@ -453,15 +621,24 @@ function setup() {
   contacts.getRange(1, 1, 1, CONTACT_HEADERS.length).setFontWeight('bold');
   visits.getRange(1, 1, 1, VISIT_HEADERS.length).setFontWeight('bold');
 
-  // Exactly one hourly processQueue trigger.
+  // Exactly one of each trigger.
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'processQueue') ScriptApp.deleteTrigger(t);
+    var f = t.getHandlerFunction();
+    if (f === 'processQueue' || f === 'sendDigest') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('processQueue').timeBased().everyHours(1).create();
+  var digestNote = '';
+  try {
+    ScriptApp.newTrigger('sendDigest').timeBased().everyDays(1).atHour(CONFIG.DIGEST_HOUR).inTimezone(CONFIG.TIMEZONE).create();
+    digestNote = ' and a nightly digest around ' + CONFIG.DIGEST_HOUR + ':00 (' + CONFIG.TIMEZONE + ')';
+  } catch (err) {
+    digestNote = ' (the nightly digest trigger could not be created: ' + err + ')';
+  }
 
   var quota = MailApp.getRemainingDailyQuota();
-  var msg = 'Setup complete. Tabs "' + CONFIG.CONTACTS_TAB + '" and "' + CONFIG.VISITS_TAB +
-    '" are ready, the hourly email queue is on, and ' + quota + ' emails can be sent today.';
+  var msg = 'Setup complete. Tabs "' + CONTACTS_TAB + '" and "' + VISITS_TAB + '" are ready, the hourly email queue is on' +
+    digestNote + ', owner alerts: ' + CONFIG.OWNER_ALERT_MODE + ', and ' + quota + ' emails can be sent today. ' +
+    'Accepting submissions: ' + accepting_() + '.';
   console.log(msg);
   return msg;
 }
@@ -481,15 +658,44 @@ function getSpreadsheet_() {
   try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { ss = null; }
   if (ss) return ss;
   var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') || CONFIG.SPREADSHEET_ID;
+  if (!id) throw new Error('Run setup() once from the Apps Script editor.');
   return SpreadsheetApp.openById(id);
 }
 
-/** Finds a tab by exact name or creates it; writes headers if row 1 is empty. Never touches other tabs. */
+/** Finds a tab by exact name or creates it; fills in any missing header cells. Never touches other tabs. */
 function getTab_(name, headers) {
   var ss = getSpreadsheet_();
   var sh = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sh.getLastRow() === 0) {
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else if (name === CONTACTS_TAB) {
+    var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+    if (String(have[headers.length - 1]) !== headers[headers.length - 1]) {   // older 7-column sheet: add new headers
+      sh.getRange(1, 1, 1, headers.length).setValues([headers.map(function (h, i) { return have[i] || h; })]);
+    }
   }
   return sh;
 }
+
+/** Row number for a contact ID (searches from the bottom), or -1. Rows may be sorted or inserted safely. */
+function findRowById_(sheet, id) {
+  if (!id) return -1;
+  var last = sheet.getLastRow();
+  if (last < 2) return -1;
+  var ids = sheet.getRange(2, COL.ID, last - 1, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === id) return i + 2;
+  return -1;
+}
+
+function setById_(sheet, id, col, value) {
+  var row = findRowById_(sheet, id);
+  if (row > 1) sheet.getRange(row, col).setValue(value);
+  else console.warn('row ' + id + ' not found; ' + value + ' not written');
+}
+
+/** Write by ID when the row has one (normal case); fall back to the row number for rows without an ID. */
+function writeCell_(sheet, id, rowNum, col, value) {
+  var row = id ? findRowById_(sheet, id) : rowNum;
+  if (row > 1) sheet.getRange(row, col).setValue(value);
+}
+function writeStatus_(sheet, id, rowNum, value) { writeCell_(sheet, id, rowNum, COL.STATUS, value); }

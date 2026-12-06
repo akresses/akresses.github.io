@@ -4,5 +4,6 @@ exclude:
   - apps-script/
   - docs/
   - tools/
+  - print/
   - site.config.json
   - README.md

@@ -65,6 +65,35 @@ async function fill(page, email = 'dana@example.com') {
   await dctx.close();
 }
 
+// ---------- Reflow (QA-001): narrow phones, and text enlarged to 200% ----------
+{
+  const overflow = () => {
+    const iw = document.documentElement.clientWidth;
+    const clipped = [...document.querySelectorAll('.btn, .input, h1, h2, p')].filter((e) => e.getBoundingClientRect().right > iw + 0.5 || e.scrollWidth > e.clientWidth + 1);
+    return { sw: document.documentElement.scrollWidth, iw, clipped: clipped.map((e) => e.className || e.tagName).slice(0, 5) };
+  };
+  // Approximates Android/iOS font scaling, which also scales px-sized text: every font-size x2.
+  const scaleText = () => {
+    const els = [...document.querySelectorAll('body, body *')];
+    const sizes = els.map((e) => parseFloat(getComputedStyle(e).fontSize));
+    els.forEach((e, i) => { e.style.fontSize = (sizes[i] * 2) + 'px'; });
+  };
+  for (const w of [320, 360, 375, 390]) {
+    for (const zoom of [1, 2]) {
+      const c = await browser.newContext({ viewport: { width: w, height: 740 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      const p = await c.newPage();
+      await p.goto(SITE + '/', { waitUntil: 'load' });
+      if (zoom === 2) await p.evaluate(scaleText);
+      await p.waitForTimeout(150);
+      const r = await p.evaluate(overflow);
+      check(r.sw <= r.iw && r.clipped.length === 0, `${w}px, text ${zoom * 100}%: no horizontal overflow (scrollWidth ${r.sw}, viewport ${r.iw}${r.clipped.length ? ', clipped: ' + r.clipped.join(' ') : ''})`);
+      if ((w === 320 || w === 360) && zoom === 1) await p.screenshot({ path: `${SHOTS}/mobile-${w}-full.png`, fullPage: true });
+      if (w === 360 && zoom === 2) { await p.locator('#connect').scrollIntoViewIfNeeded(); await p.screenshot({ path: `${SHOTS}/mobile-360-text200-actions.png` }); }
+      await c.close();
+    }
+  }
+}
+
 // ---------- Form states (phone) ----------
 const ctx = await browser.newContext(phone);
 const page = await ctx.newPage();
@@ -141,7 +170,7 @@ await ctx.close();
   await fill(np);
   await Promise.all([np.waitForNavigation(), np.click('#f-submit')]);
   const posted = (await log()).filter((r) => r.method === 'POST')[0] || { params: {} };
-  check(posted.params.mode === 'html' && posted.params.t === 'nojs', 'no-JS: native POST with mode=html, t=nojs');
+  check(posted.params.mode === 'html' && posted.params.t === 'nojs' && posted.params.src === 'nojs', 'no-JS: native POST with mode=html, t=nojs, src=nojs');
   check((await np.textContent('h1')).includes('Sent'), 'no-JS: lands on thank-you page');
   await np.goto(SITE + '/', { waitUntil: 'load' });
   await np.click('#f-submit');
