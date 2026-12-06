@@ -11,7 +11,7 @@
  *   sendDigest()   nightly trigger (~9 pm ET): one summary email to Andrew (see OWNER_ALERT_MODE)
  *   setup()        run once by the owner: creates tabs + installs both triggers
  *
- * KILL SWITCH: Project Settings (gear) > Script properties > add ACCEPTING = false.
+ * KILL SWITCH: Project Settings (gear) > Script properties > set ACCEPTING to false (setup() creates it as true).
  * The form keeps logging rows, but no emails are sent to anyone. Delete the property (or set it to true) to resume.
  */
 
@@ -612,6 +612,10 @@ function pruneCounters_() {
 function setup() {
   var ss = getSpreadsheet_();
   PropertiesService.getScriptProperties().setProperty('SPREADSHEET_ID', ss.getId());
+  // Pre-create the kill switch so pausing is just editing a value (true -> false), even from a phone.
+  if (PropertiesService.getScriptProperties().getProperty('ACCEPTING') == null) {
+    PropertiesService.getScriptProperties().setProperty('ACCEPTING', 'true');
+  }
   var contacts = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
   var visits = getTab_(VISITS_TAB, VISIT_HEADERS);
   // Text columns stay text (belt and braces against formula injection).
