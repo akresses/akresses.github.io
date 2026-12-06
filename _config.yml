@@ -1,0 +1,8 @@
+# GitHub Pages (Jekyll) settings. Pages serves the repo root; these paths are NOT published.
+# The HTML files have no front matter, so Jekyll copies them unchanged.
+exclude:
+  - apps-script/
+  - docs/
+  - tools/
+  - site.config.json
+  - README.md

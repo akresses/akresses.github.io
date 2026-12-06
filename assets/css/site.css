@@ -1,0 +1,154 @@
+/* Andrew Kresses, Stage 1 conference page.
+   Visual language: Design Spec v0.1 (D-009). Layout: Design Notes v0.2 (form-first).
+   Colours, spacing and radii are custom properties in :root; change them there. */
+
+@font-face{
+  font-family:"Archivo";
+  src:url("/assets/fonts/archivo-var-latin-subset.woff2") format("woff2");
+  font-weight:100 900; font-stretch:62% 125%; font-style:normal; font-display:swap;
+}
+
+/* ---------- Tokens ---------- */
+:root{
+  --navy:#0E2B47; --navy-deep:#0A2138; --amber:#FFB224; --amber-ink:#8F5B00;
+  --white:#FFFFFF; --mist:#EEF3F7; --slate:#4B6075; --haze:#B9C8D6;
+  --line:#6B7F93;            /* input borders: 4.13:1 on white (non-text needs 3:1) */
+  --error:#B3261E;           /* 6.54:1 on white */
+  --error-bg:#FDF1F0;        /* error text on it: 5.92:1 */
+  --notice-bg:#FFF4DF;       /* navy on it: 13.2:1 */
+  --notice-ink:#5C4A2A;      /* 6.9:1 on notice-bg */
+  --portrait-bg:#1D4268;
+  --font:"Archivo", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:64px; --s9:96px;
+  --wrap:1120px; --gutter:24px; --form-max:560px;
+  --radius-btn:10px; --radius-field:8px; --radius-panel:16px;
+}
+
+/* ---------- Base ---------- */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;font-family:var(--font);font-size:17px;line-height:1.6;color:var(--navy);background:var(--white);font-stretch:100%}
+img,svg{display:block;max-width:100%}
+h1,h2,p,ul{margin:0}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--navy);outline-offset:3px;border-radius:4px}
+.on-dark :focus-visible{outline-color:var(--amber)}
+[tabindex="-1"]:focus{outline:none}
+.wrap{max-width:var(--wrap);margin:0 auto;padding:0 var(--gutter)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+[hidden]{display:none !important}
+
+/* ---------- Identity strip ---------- */
+.idstrip{background:var(--navy);color:var(--white)}
+.id{display:flex;align-items:center;gap:var(--s4);padding-top:var(--s5);padding-bottom:var(--s4)}
+.portrait{width:64px;height:64px;border-radius:50%;box-shadow:0 0 0 2px var(--navy),0 0 0 4px var(--amber);background:var(--portrait-bg);display:grid;place-items:center;flex:none;object-fit:cover}
+.portrait span{font-weight:800;font-stretch:125%;font-size:20px;letter-spacing:.02em;color:var(--haze)}
+.name{font-weight:800;font-stretch:118%;font-size:24px;line-height:1.05;letter-spacing:-.02em}
+.role{margin-top:var(--s1);font-size:14px;line-height:1.35;color:var(--haze)}
+.role strong{display:block;color:var(--white);font-weight:600}
+.role strong span{display:block}
+
+/* Load trace: thin band under the strip. Clip-path reveal (not stroke-dasharray: breaks with non-scaling-stroke). */
+.trace{display:block;width:100%;max-width:none;height:28px;pointer-events:none}
+.trace path{fill:none;stroke:var(--amber);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.trace .grid line{stroke:rgba(185,200,214,.16);stroke-width:1;vector-effect:non-scaling-stroke}
+@media (prefers-reduced-motion:no-preference){
+  .trace path{clip-path:inset(0 100% 0 0);animation:draw 1.4s cubic-bezier(.65,0,.35,1) .2s forwards}
+  @keyframes draw{to{clip-path:inset(0 0 0 0)}}
+}
+
+/* ---------- Layout ---------- */
+.layout{display:grid}
+.note{padding:var(--s5) 0 var(--s7)}
+
+/* ---------- Form block ---------- */
+.note__title{font-weight:800;font-stretch:112%;font-size:28px;line-height:1.1;letter-spacing:-.02em}
+.note__intro{margin-top:var(--s2);font-size:17px;line-height:1.5;color:var(--slate);max-width:42ch}
+.skiplink{display:inline-flex;align-items:center;gap:var(--s2);min-height:44px;margin-top:var(--s1);font-weight:600;font-size:16px;color:var(--navy);text-decoration:underline;text-decoration-color:var(--amber);text-decoration-thickness:2px;text-underline-offset:5px}
+.skiplink svg{width:18px;height:18px;flex:none}
+.skiplink:hover{text-decoration-thickness:3px}
+
+.form{margin-top:var(--s4);max-width:var(--form-max)}
+.field + .field{margin-top:var(--s4)}
+.label{display:block;font-size:15px;font-weight:600;line-height:1.3}
+.label .opt{font-weight:400;color:var(--slate)}
+.hint{margin-top:2px;font-size:14px;line-height:1.4;color:var(--slate)}
+.input{display:block;width:100%;margin-top:6px;min-height:52px;padding:12px 14px;font:inherit;font-size:17px;line-height:1.5;color:var(--navy);background:var(--white);border:1.5px solid var(--line);border-radius:var(--radius-field);-webkit-appearance:none;appearance:none;transition:border-color .15s ease}
+textarea.input{resize:vertical;min-height:calc(3 * 1.5em + 24px + 3px)}
+.input:hover{border-color:var(--navy)}
+.input:focus-visible{border-color:var(--navy);outline:3px solid var(--navy);outline-offset:2px;border-radius:var(--radius-field)}
+.input[aria-invalid="true"]{border-color:var(--error);border-width:2px;padding:11.5px 13.5px}
+.input[aria-invalid="true"]:focus-visible{outline-color:var(--error)}
+.error{display:flex;gap:6px;align-items:flex-start;margin-top:6px;font-size:15px;font-weight:600;line-height:1.35;color:var(--error)}
+.error svg{width:18px;height:18px;flex:none;margin-top:1px}
+
+.submit-row{margin-top:var(--s5)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);min-height:52px;padding:0 var(--s4);white-space:nowrap;border-radius:var(--radius-btn);font:inherit;font-weight:700;font-size:16px;line-height:1.1;text-decoration:none;border:2px solid transparent;cursor:pointer;transition:transform .15s ease,background-color .15s ease,border-color .15s ease}
+.btn svg{width:20px;height:20px;flex:none}
+.btn:active{transform:translateY(1px)}
+.btn--primary{background:var(--amber);color:var(--navy)}
+.btn--primary:hover{background:#FFC24F}
+.btn--light{background:var(--white);color:var(--navy)}
+.btn--light:hover{background:var(--mist)}
+.btn--ghost{border-color:rgba(185,200,214,.55);color:var(--white)}
+.btn--ghost:hover{border-color:var(--white)}
+.btn--block{width:100%}
+.btn[aria-disabled="true"]{cursor:progress;transform:none}
+.btn[aria-disabled="true"]:hover{background:var(--amber)}
+.spinner{width:20px;height:20px;border-radius:50%;border:2.5px solid rgba(14,43,71,.25);border-top-color:var(--navy);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation-duration:2.4s}}
+.privacy{display:flex;gap:6px;align-items:flex-start;margin-top:var(--s3);font-size:14px;line-height:1.4;color:var(--slate)}
+.privacy svg{width:16px;height:16px;flex:none;margin-top:2px}
+
+/* Failure notice (above the button; typed text stays in the fields) */
+.alert{margin-top:var(--s5);padding:var(--s4);border-radius:var(--radius-field);background:var(--error-bg);border-left:4px solid var(--error);font-size:16px;line-height:1.45}
+.alert__title{font-weight:700;color:var(--error)}
+.alert p + p{margin-top:var(--s1)}
+.alert a{font-weight:600;text-decoration-color:var(--error);text-underline-offset:3px;display:inline-block;padding:10px 0;margin:-10px 0}
+
+/* Success (replaces the form; contact actions follow right below) */
+.sent{margin-top:var(--s4);padding:var(--s5);border-radius:12px;background:var(--notice-bg);border-left:6px solid var(--amber);max-width:var(--form-max)}
+.sent:focus{outline:none}
+.sent__mark{width:40px;height:40px;border-radius:50%;background:var(--navy);color:var(--amber);display:grid;place-items:center}
+.sent__mark svg{width:22px;height:22px}
+.sent__title{margin-top:var(--s3);font-weight:800;font-stretch:112%;font-size:24px;line-height:1.15;letter-spacing:-.015em}
+.sent p{margin-top:var(--s2);font-size:16px;line-height:1.5;overflow-wrap:anywhere}
+.sent .small{color:var(--notice-ink);font-size:15px}
+
+/* ---------- Contact actions ---------- */
+.connect{background:var(--navy);color:var(--white);padding:var(--s7) var(--gutter);margin:0 calc(-1 * var(--gutter));scroll-margin-top:0}
+.connect__title{font-weight:800;font-stretch:112%;font-size:28px;line-height:1.1;letter-spacing:-.02em}
+.connect__intro{margin-top:var(--s2);color:var(--haze);font-size:16px;line-height:1.5}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3);margin-top:var(--s5)}
+
+/* ---------- Footer ---------- */
+.footer{background:var(--navy-deep);color:var(--haze);font-size:14px;line-height:1.5;padding:var(--s5) 0}
+
+/* ---------- Tablet ---------- */
+@media (min-width:640px){
+  :root{--gutter:40px}
+  .portrait{width:72px;height:72px}
+  .portrait span{font-size:22px}
+  .name{font-size:28px}
+  .role strong span{display:inline}
+  .trace{height:36px}
+  .note__title{font-size:34px}
+  .actions{max-width:520px}
+  .connect{padding-left:var(--gutter);padding-right:var(--gutter)}
+}
+/* ---------- Desktop: form left, sticky contact panel right ---------- */
+@media (min-width:1024px){
+  .id{padding-top:var(--s6);padding-bottom:var(--s5)}
+  .portrait{width:80px;height:80px}
+  .portrait span{font-size:24px}
+  .name{font-size:32px}
+  .trace{height:44px}
+  .layout{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);column-gap:var(--s8);align-items:start;padding-top:var(--s7);padding-bottom:var(--s8)}
+  .note{padding:0}
+  .note__title{font-size:40px}
+  .connect{margin:0;border-radius:var(--radius-panel);padding:var(--s6);position:sticky;top:var(--s5)}
+  .actions{grid-template-columns:1fr;max-width:none}
+  .btn--block{width:auto;min-width:240px}
+}
