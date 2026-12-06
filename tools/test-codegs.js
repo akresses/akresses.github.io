@@ -165,17 +165,19 @@ let n = 0; const ok = (name) => { n++; console.log('  ok  ' + name); };
   ok('invalid name/email rejected with field messages (incl. header-injection and multi-address attempts)');
   const clean = (s) => env.ctx.cleanText_(s, 500, true);
   for (const s of ['prize.to', 'evil.fr/x', 'win.in', 'crypto.pro', 'invoice.zip', 'free.bet', '10.0.0.1/login', 'http://192.168.0.1/x',
-    'evil。com', 'ｅｖｉｌ．ｃｏｍ', 'hxxps://evil.com', 'gov.uk.tax-refund.help', 'exämple.de/x', 'HTTPS://EVIL.COM', 'bit.ly/abc', 'a@b.co']) {
+    'evil。com', 'ｅｖｉｌ．ｃｏｍ', 'hxxps://evil.com', 'gov.uk.tax-refund.help', 'exämple.de/x', 'HTTPS://EVIL.COM', 'bit.ly/abc', 'a@b.co',
+    'пример.рф', 'evil.io:8080/x', 'Evil.com', 'EVIL.COM/x']) {
     assert.ok(/^\[(link|email) removed\]$/.test(clean(s)), s + ' => ' + clean(s));
   }
-  for (const s of ['e.g. grid storage', 'U.S. policy', '3.5 GW', 'J.R. Smith', 'Ph.D. student']) assert.strictEqual(clean(s), s);
+  for (const s of ['e.g. grid storage', 'U.S. policy', '3.5 GW', 'J.R. Smith', 'Ph.D. student', 'talked about Node.js and ASP.NET',
+    'from St.Louis', 'Q3 results.Next steps', 'v2.0 pilot', 'next.js and vue.js']) assert.strictEqual(clean(s), s);
   const evil = { email: 'e@x.org', name: '=HYPERLINK("http://evil.com","click")', how_we_met: '<b>Hi</b> visit https://spam.example/buy', next_topic: 'x'.repeat(5000) };
   assert.ok(json(post(env, evil)).ok);
   const row = env.C().rows[1];
   assert.ok(row[1].startsWith("'="), 'formula neutralised: ' + row[1]);
   assert.ok(!/https?:|evil\.com|<b>/.test(row[1] + row[3]), row[3]);
   assert.strictEqual(row[4].length, 1000);
-  ok('generic link/IP/IDN/full-width neutralising; ordinary abbreviations kept; formula injection blocked; caps applied');
+  ok('links/IPs/IDN/full-width neutralised; Node.js, ASP.NET, St.Louis, e.g. kept (QA-021); formula injection blocked; caps applied');
 }
 // 5. Quota/daily cap -> Queued -> processQueue; "Sending" never re-sent
 {
@@ -234,6 +236,21 @@ let n = 0; const ok = (name) => { n++; console.log('  ok  ' + name); };
   assert.deepStrictEqual(nj.C().rows.slice(1).map((r) => r[6]), ['Sent', 'Sent', 'Held: no-JS daily limit (no email)']);
   assert.ok(nj.C().rows.slice(1).every((r) => r[5] === 'nojs'));
   ok('no-JS posts (no timer) have their own daily email cap; source recorded as "nojs", not "direct"');
+}
+// 8b. Daily caps hold under overlapping requests (QA-019): each send starts another request mid-flight
+{
+  const env = makeEnv({ quota: 1000, patch: mode('off') });
+  const orig = env.ctx.MailApp.sendEmail; let depth = 0, k = 0;
+  env.ctx.MailApp.sendEmail = (o) => { if (depth < 25) { depth++; post(env, { t: 'nojs', mode: 'html', email: 'cc' + (k++) + '@example.com' }); } return orig(o); };
+  post(env, { t: 'nojs', mode: 'html', email: 'cc-start@example.com' });
+  assert.strictEqual(env.visitorSent().length, 10, 'sent ' + env.visitorSent().length);
+  assert.ok(env.C().rows.slice(1).filter((r) => /^Held: no-JS/.test(r[6])).length >= 1);
+  assert.strictEqual(env.props[Object.keys(env.props).find((key) => /^n_nojs/.test(key))], '10');
+  ok('overlapping no-JS posts -> exactly 10 emails (cap slot reserved inside the lock), the rest Held');
+  const f = makeEnv({ patch: (s) => mode('off')(s).replace('DAILY_VISITOR_EMAIL_CAP: 70', 'DAILY_VISITOR_EMAIL_CAP: 1'), failSend: true });
+  post(f, { email: 'f1@example.com' });
+  assert.strictEqual(Object.entries(f.props).filter(([key]) => /^n_visitor/.test(key)).map(([, v]) => v).join(), '0');
+  ok('failed send releases its reserved slot');
 }
 // 9. Global hourly cap
 {

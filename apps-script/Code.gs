@@ -135,6 +135,7 @@ function handleSubmission_(p) {
 
     status = holdReason_(noJs) ||
       (dailyCount_('visitor') >= CONFIG.DAILY_VISITOR_EMAIL_CAP ? STATUS.QUEUED : STATUS.SENDING);
+    var reserved = status === STATUS.SENDING ? (noJs ? ['visitor', 'nojs'] : ['visitor']) : [];
     id = newId_();
     sheet = getTab_(CONTACTS_TAB, CONTACT_HEADERS);
     sheet.appendRow([new Date(), cell_(c.name), cell_(c.email), cell_(c.met), cell_(c.next), cell_(c.src), status, '', id]);
@@ -142,6 +143,8 @@ function handleSubmission_(p) {
     // Only after the row is safely stored, so a retry after a Sheets error is processed normally (QA-006).
     cache.put(hourKey, String(count + 1), 3600);
     cache.put(emailKey, id, CONFIG.EMAIL_COOLDOWN_SEC);
+    // Reserve the daily-cap slot now, inside the lock, so overlapping requests can't overshoot (QA-019).
+    reserved.forEach(function (k) { adjustDaily_(k, 1); });
   } finally {
     lock.releaseLock();
   }
@@ -150,7 +153,7 @@ function handleSubmission_(p) {
   //    flagged for review instead of being re-sent (QA-018). Status is written by row ID (QA-017).
   if (status === STATUS.SENDING) {
     var sent = sendVisitorEmail_(c);
-    if (sent) { bumpDaily_('visitor'); if (noJs) bumpDaily_('nojs'); }
+    if (!sent) withLock_(function () { reserved.forEach(function (k) { adjustDaily_(k, -1); }); }); // give the slot back
     status = sent ? STATUS.SENT : STATUS.QUEUED;
     setById_(sheet, id, COL.STATUS, status);
   }
@@ -237,12 +240,20 @@ function isValidEmail_(email) {
   return local.length <= 64 && local.charAt(0) !== '.' && local.slice(-1) !== '.' && local.indexOf('..') === -1;
 }
 
-// Generic link detection (QA-005): any scheme://, www., IPv4 address, or dotted name whose last label is
-// 2+ letters (any TLD). Runs after NFKC normalisation, so full-width and ideographic dots are caught too.
-var SCHEME_RE = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s<>"']*/gi;
+// Link detection (QA-005, QA-021). Always neutralised: scheme://, www., IPv4, email addresses, and any
+// dotted name followed by a path or port. A bare name.tld (any TLD, incl. IDN) is neutralised when its last
+// label is lowercase and isn't a code suffix, so "Node.js", "ASP.NET", "St.Louis" and "results.Next" survive
+// while "prize.to" or "free.bet" don't. Runs after NFKC normalisation (full-width and ideographic dots).
+var SCHEME_RE = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s<>"']*/gi;   // case-insensitive: HTTPS://EVIL.COM
 var WWW_RE = /\bwww\.[^\s<>"']+/gi;
 var IP_RE = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?:\/[^\s<>"']*)?/g;
-var DOMAIN_RE = /(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,63}(?![\p{L}\p{N}])(?::\d{1,5})?(?:\/[^\s<>"']*)?/giu;
+var DOMAIN_RE = /(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(\p{L}{2,63})(?![\p{L}\p{N}])((?::\d{1,5})?(?:\/[^\s<>"']*)?)/gu;
+var CODE_SUFFIX_RE = /^(?:js|jsx|ts|tsx)$/;
+function domainReplacer_(m, tld, rest) {
+  if (rest) return '[link removed]';                                   // has a path or port: always a link
+  if (/\p{Lu}/u.test(tld) || CODE_SUFFIX_RE.test(tld)) return m;      // "ASP.NET", "results.Next", "Node.js"
+  return '[link removed]';
+}
 var EMAIL_IN_TEXT_RE = /[^\s@<>()"]+@[^\s@<>()"]+\.[^\s@<>()"]{2,}/gi;
 
 /** Trim, strip HTML, neutralise links/emails, remove control + bidi chars, cap length. */
@@ -254,7 +265,7 @@ function cleanText_(v, max, singleLine) {
   s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩﻿]/g, '');
   s = s.replace(EMAIL_IN_TEXT_RE, '[email removed]');
   s = s.replace(SCHEME_RE, '[link removed]').replace(WWW_RE, '[link removed]')
-    .replace(IP_RE, '[link removed]').replace(DOMAIN_RE, '[link removed]');
+    .replace(IP_RE, '[link removed]').replace(DOMAIN_RE, domainReplacer_);
   if (singleLine) {
     s = s.replace(/\s+/g, ' ');
   } else {
@@ -294,9 +305,17 @@ function newId_() {
 /** Per-day counters (in TIMEZONE) in Script Properties; CacheService can't hold a value for 24 h. */
 function dayKey_(kind) { return 'n_' + kind + '_' + Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyyMMdd'); }
 function dailyCount_(kind) { return Number(PropertiesService.getScriptProperties().getProperty(dayKey_(kind)) || 0); }
-function bumpDaily_(kind) {
-  try { PropertiesService.getScriptProperties().setProperty(dayKey_(kind), String(dailyCount_(kind) + 1)); }
+/** Read-modify-write of a day counter. Call only while holding the script lock. */
+function adjustDaily_(kind, delta) {
+  try { PropertiesService.getScriptProperties().setProperty(dayKey_(kind), String(Math.max(0, dailyCount_(kind) + delta))); }
   catch (err) { console.warn('counter: ' + err); }
+}
+
+/** Runs fn under the script lock (waits up to 10 s). Returns false if the lock wasn't available. */
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return false;
+  try { fn(); return true; } finally { lock.releaseLock(); }
 }
 
 /* =====================  Email  ===================== */
@@ -539,18 +558,25 @@ function processQueue() {
       // "Pending" (older format) older than 15 min means the request died before sending.
       var due = status === STATUS.QUEUED || (status === STATUS.PENDING && stale);
       if (!due || !canSend) continue;
-      if (dailyCount_('visitor') >= CONFIG.DAILY_VISITOR_EMAIL_CAP) break;
       if (MailApp.getRemainingDailyQuota() < 1) break;
+      var got = false;
+      withLock_(function () {
+        if (dailyCount_('visitor') < CONFIG.DAILY_VISITOR_EMAIL_CAP) { adjustDaily_('visitor', 1); got = true; }
+      });
+      if (!got) break;                                  // daily cap reached (or lock busy): try next hour
       var c = { name: uncell_(r[COL.NAME - 1]), email: uncell_(r[COL.EMAIL - 1]), met: uncell_(r[COL.MET - 1]), next: uncell_(r[COL.NEXT - 1]) };
-      if (!isValidEmail_(c.email)) { writeStatus_(sheet, id, rowNum, STATUS.FAILED + ': invalid address'); continue; }
+      if (!isValidEmail_(c.email)) {
+        withLock_(function () { adjustDaily_('visitor', -1); });
+        writeStatus_(sheet, id, rowNum, STATUS.FAILED + ': invalid address'); continue;
+      }
       try {
         writeStatus_(sheet, id, rowNum, STATUS.SENDING);
         var m = buildEmail_(c);
         MailApp.sendEmail({ to: c.email, subject: m.subject, body: m.text, htmlBody: m.html, name: CONFIG.OWNER_NAME, replyTo: CONFIG.OWNER_EMAIL });
-        bumpDaily_('visitor');
         writeStatus_(sheet, id, rowNum, STATUS.SENT_Q);
         sent++;
       } catch (err) {
+        withLock_(function () { adjustDaily_('visitor', -1); });   // not sent: release the reserved slot
         var msg = String(err && err.message || err);
         if (/too many times|quota|limit/i.test(msg)) { writeStatus_(sheet, id, rowNum, STATUS.QUEUED); break; }
         writeStatus_(sheet, id, rowNum, STATUS.FAILED + ': ' + msg.slice(0, 80));

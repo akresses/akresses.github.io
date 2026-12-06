@@ -19,11 +19,6 @@
   var TIMEOUT_MS = 20000;   // Apps Script cold start + mail send can take several seconds
   var EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
 
-  // Refuse to run inside another site's frame (Pages can't send X-Frame-Options; QA-016).
-  if (window.top !== window.self) {
-    try { window.top.location.replace(window.location.href); } catch (e) { /* cross-origin: ignore */ }
-  }
-
   var $ = function (id) { return document.getElementById(id); };
   var form = $('note-form');
   if (!form) return;
