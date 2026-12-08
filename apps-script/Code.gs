@@ -18,8 +18,8 @@
 /* =====================  CONFIG (edit here)  ===================== */
 var CONFIG = {
   SPREADSHEET_ID: '',            // leave empty: setup() records the bound sheet's ID itself
-  SITE_URL: 'https://akresses.github.io',
-  LINKEDIN_URL: 'https://www.linkedin.com/search/results/people/?keywords=Andrew%20Kresses',
+  SITE_URL: 'https://andrewkresses.com',
+  LINKEDIN_URL: 'https://www.linkedin.com/in/andrewkresses',
   BOOKING_URL: 'https://outlook.office.com/bookwithme/user/7312e689ff4c4771949e16d881aa87fe@nexightgroup.com?anonymous',
   EVENT_NAME: '[Conference]',           // e.g. 'the Grid Futures Summit'; '[Conference]' or '' = generic wording
   OWNER_NAME: 'Andrew Kresses',

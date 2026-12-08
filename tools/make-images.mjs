@@ -21,7 +21,7 @@ h1{position:absolute;left:88px;top:300px;font-weight:800;font-stretch:118%;font-
 p{position:absolute;left:88px;top:408px;font-size:30px;line-height:1.35;color:#B9C8D6}p b{color:#fff;font-weight:600;display:block}
 svg{position:absolute;left:0;bottom:0;width:1200px;height:130px}
 .u{position:absolute;right:88px;top:112px;font-size:24px;font-weight:600;color:#B9C8D6;letter-spacing:.01em}
-</style></head><body><div class="p">${portrait}</div><div class="u">akresses.github.io</div>
+</style></head><body><div class="p">${portrait}</div><div class="u">andrewkresses.com</div>
 <h1>Andrew Kresses</h1><p><b>Technical Consultant, Strategy &amp; Innovation</b>Nexight Group</p>
 <svg viewBox="0 0 1000 120" preserveAspectRatio="none"><g stroke="rgba(185,200,214,.16)" stroke-width="1.5"><line x1="0" y1="40" x2="1000" y2="40"/><line x1="0" y1="80" x2="1000" y2="80"/></g>
 <path d="M0 112 L120 108 L190 100 L230 106 L290 88 L340 94 L410 72 L450 80 L520 58 L560 66 L630 46 L680 52 L750 34 L800 40 L870 22 L930 26 L1000 10" fill="none" stroke="#FFB224" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
