@@ -35,7 +35,7 @@ var CONFIG = {
   //                 contacts whose alert was skipped go into the nightly digest.
   //  'digest':      no per-contact alerts; one nightly email listing every new contact.
   //  'off':         no owner emails at all.
-  OWNER_ALERT_MODE: 'per-contact',
+  OWNER_ALERT_MODE: 'digest',
   OWNER_ALERT_TO: 'akresses@nexightgroup.com',
   OWNER_ALERT_MIN_QUOTA: 25,    // per-contact alerts stop when fewer than this many sends remain today
   DIGEST_HOUR: 21,              // nightly digest, hour in TIMEZONE (Apps Script runs it within that hour)
