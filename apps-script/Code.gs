@@ -21,7 +21,7 @@ var CONFIG = {
   SITE_URL: 'https://andrewkresses.com',
   LINKEDIN_URL: 'https://www.linkedin.com/in/andrewkresses',
   BOOKING_URL: 'https://outlook.office.com/bookwithme/user/7312e689ff4c4771949e16d881aa87fe@nexightgroup.com?anonymous',
-  EVENT_NAME: '[Conference]',           // e.g. 'the Grid Futures Summit'; '[Conference]' or '' = generic wording
+  EVENT_NAME: '',           // e.g. 'the Grid Futures Summit'; '[Conference]' or '' = generic wording
   OWNER_NAME: 'Andrew Kresses',
   OWNER_FIRST: 'Andrew',
   OWNER_TITLE: 'Technical Consultant, Strategy & Innovation',

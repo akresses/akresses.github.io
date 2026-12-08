@@ -57,7 +57,7 @@
 
     <!-- Works without JavaScript: plain POST to the Apps Script web app (URL set by tools/apply-config.py).
          site.js adds novalidate and sends the same fields with fetch() instead. -->
-    <form class="form" id="note-form" action="https://script.google.com/macros/s/REPLACE_WITH_DEPLOYMENT_ID/exec" method="post" accept-charset="UTF-8">
+    <form class="form" id="note-form" action="https://script.google.com/macros/s/AKfycbzPbVg57SJbYkRP8CPcVf9XISf_YWWmbRtibRe5_PiOA-MHTtpQPfDNhYhVmAKQU6XS1g/exec" method="post" accept-charset="UTF-8">
       <div class="field">
         <label class="label" for="f-name">Name</label>
         <input class="input" id="f-name" name="name" type="text" autocomplete="name" autocapitalize="words" required aria-required="true" maxlength="100" aria-describedby="f-name-err">
@@ -70,7 +70,7 @@
       </div>
       <div class="field">
         <label class="label" for="f-met">How we met <span class="opt">(optional)</span></label>
-        <p class="hint" id="f-met-hint">e.g., <span data-cfg="event">[Conference]</span> &mdash; talked about grid storage</p>
+        <p class="hint" id="f-met-hint">e.g., <span data-cfg="event"></span>coffee line on day one, talked about grid storage</p>
         <input class="input" id="f-met" name="how_we_met" type="text" autocomplete="off" maxlength="200" aria-describedby="f-met-hint">
       </div>
       <div class="field">
