@@ -401,7 +401,7 @@ function buildEmail_(c) {
   var greeting = first ? 'Hi ' + first + ',' : 'Hi there,';
   var thanks = 'Thanks for taking a minute to connect' + (ev ? ' at ' + ev : '') +
     '. I enjoyed our conversation, and here’s a quick recap so neither of us loses the thread.';
-  var invite = 'If you’d like to keep talking, grab a time on my calendar or connect with me on LinkedIn. Or just reply to this email; it comes straight to me.';
+  var invite = 'If you’d like to keep talking, feel free to grab a time on my calendar or connect with me on LinkedIn. Or just reply to this email; it comes straight to me.';
 
   // ---- plain text ----
   var t = [greeting, '', thanks, ''];
