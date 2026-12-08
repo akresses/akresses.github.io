@@ -463,7 +463,8 @@ function buildEmail_(c) {
     // buttons (stack on narrow screens because each is its own table inside an inline-block wrapper)
     '<tr><td style="padding:0 32px 8px 32px;">' +
     '<div style="display:inline-block;margin:0 12px 12px 0;vertical-align:top;">' + button(CONFIG.BOOKING_URL, 'Book a Call', AMBER, NAVY, AMBER) + '</div>' +
-    '<div style="display:inline-block;margin:0 0 12px 0;vertical-align:top;">' + button(CONFIG.LINKEDIN_URL, 'Connect on LinkedIn', NAVY, '#FFFFFF', NAVY) + '</div>' +
+    '<div style="display:inline-block;margin:0 0 12px 0;vertical-align:top;">' + button(siteLink, 'Visit My Site', '#FFFFFF', NAVY, NAVY) + '</div>' +
+    '<div style="margin:0 0 12px 0;">' + button(CONFIG.LINKEDIN_URL, 'Connect on LinkedIn', NAVY, '#FFFFFF', NAVY) + '</div>' +
     '</td></tr>' +
     '<tr><td style="padding:12px 32px 24px 32px;">' +
     p('Talk soon,<br>' + esc_(CONFIG.OWNER_FIRST), 'margin:0;') + '</td></tr>' +
@@ -474,9 +475,7 @@ function buildEmail_(c) {
     '<a href="mailto:' + esc_(CONFIG.OWNER_EMAIL) + '" style="color:' + NAVY + ';">' + esc_(CONFIG.OWNER_EMAIL) + '</a> &middot; ' +
     '<a href="tel:+17064552316" style="color:' + NAVY + ';white-space:nowrap;">' + esc_(CONFIG.OWNER_PHONE) + '</a></p>' +
     '<p style="margin:12px 0 0 0;font-family:' + FONT + ';font-size:15px;line-height:22px;">' +
-    '<a href="' + esc_(vcf) + '" style="color:' + NAVY + ';font-weight:bold;text-decoration:underline;">Save my contact</a>' +
-    '&nbsp;&nbsp;&middot;&nbsp;&nbsp;' +
-    '<a href="' + esc_(siteLink) + '" style="color:' + NAVY + ';font-weight:bold;text-decoration:underline;">Visit my site</a></p>' +
+    '<a href="' + esc_(vcf) + '" style="color:' + NAVY + ';font-weight:bold;text-decoration:underline;">Save my contact</a></p>' +
     '</td></tr>' +
     '</table>' +
     '<p style="margin:16px 0 0 0;max-width:600px;font-family:' + FONT + ';font-size:12px;line-height:18px;color:' + SLATE + ';">' +
